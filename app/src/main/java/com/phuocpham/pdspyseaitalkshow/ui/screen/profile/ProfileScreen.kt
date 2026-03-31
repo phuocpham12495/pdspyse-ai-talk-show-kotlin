@@ -27,6 +27,7 @@ import coil.compose.AsyncImage
 import com.phuocpham.pdspyseaitalkshow.data.model.UiState
 import com.phuocpham.pdspyseaitalkshow.viewmodel.AuthViewModel
 import com.phuocpham.pdspyseaitalkshow.viewmodel.ProfileViewModel
+import java.util.Calendar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,6 +43,7 @@ fun ProfileScreen(
 
     var dateOfBirth by remember { mutableStateOf("") }
     var showLogoutDialog by remember { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
 
     LaunchedEffect(profileState) {
         if (profileState is UiState.Success) {
@@ -125,14 +127,17 @@ fun ProfileScreen(
                 shape = MaterialTheme.shapes.medium
             )
 
-            // Date of birth
+            // Date of birth - DatePicker
             OutlinedTextField(
                 value = dateOfBirth,
-                onValueChange = { dateOfBirth = it },
-                label = { Text("Ngày sinh (YYYY-MM-DD)") },
-                modifier = Modifier.fillMaxWidth(),
+                onValueChange = {},
+                label = { Text("Ngày sinh") },
+                placeholder = { Text("Chọn ngày sinh") },
+                modifier = Modifier.fillMaxWidth().clickable { showDatePicker = true },
                 shape = MaterialTheme.shapes.medium,
-                singleLine = true
+                singleLine = true,
+                readOnly = true,
+                enabled = false
             )
 
             // Error / loading
@@ -171,10 +176,43 @@ fun ProfileScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Thông tin tài khoản", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
-                    Text("ID: ${currentUser?.id?.take(8)}...", style = MaterialTheme.typography.bodySmall)
                     Text("Ngày tạo: ${currentUser?.createdAt?.toString()?.take(10) ?: "-"}", style = MaterialTheme.typography.bodySmall)
                 }
             }
+        }
+    }
+
+    if (showDatePicker) {
+        val calendar = Calendar.getInstance()
+        dateOfBirth.split("-").let { parts ->
+            if (parts.size == 3) {
+                parts[0].toIntOrNull()?.let { calendar.set(Calendar.YEAR, it) }
+                parts[1].toIntOrNull()?.let { calendar.set(Calendar.MONTH, it - 1) }
+                parts[2].toIntOrNull()?.let { calendar.set(Calendar.DAY_OF_MONTH, it) }
+            }
+        }
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = calendar.timeInMillis
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    datePickerState.selectedDateMillis?.let { millis ->
+                        val cal = Calendar.getInstance().apply { timeInMillis = millis }
+                        val y = cal.get(Calendar.YEAR)
+                        val m = cal.get(Calendar.MONTH) + 1
+                        val d = cal.get(Calendar.DAY_OF_MONTH)
+                        dateOfBirth = "%04d-%02d-%02d".format(y, m, d)
+                    }
+                    showDatePicker = false
+                }) { Text("Chọn") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Hủy") }
+            }
+        ) {
+            DatePicker(state = datePickerState)
         }
     }
 

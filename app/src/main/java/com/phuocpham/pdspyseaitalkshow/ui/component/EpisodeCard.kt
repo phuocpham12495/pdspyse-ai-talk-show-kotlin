@@ -66,6 +66,17 @@ fun EpisodeCard(
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
+                    val authorEmail = episode.author?.email?.takeIf { it.isNotBlank() }
+                    if (authorEmail != null) {
+                        Text(
+                            text = authorEmail,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Text(
                         text = episode.topic,
                         style = MaterialTheme.typography.titleMedium,

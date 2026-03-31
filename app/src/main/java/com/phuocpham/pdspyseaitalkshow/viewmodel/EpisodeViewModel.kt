@@ -57,6 +57,11 @@ class EpisodeViewModel @Inject constructor(
     fun togglePublic(id: String, isPublic: Boolean) {
         viewModelScope.launch {
             episodeRepository.togglePublic(id, isPublic)
+            // Update currentEpisode immediately so the detail screen reflects the change
+            val current = _currentEpisode.value
+            if (current is UiState.Success && current.data.id == id) {
+                _currentEpisode.value = UiState.Success(current.data.copy(isPublic = isPublic))
+            }
             loadEpisodes()
         }
     }

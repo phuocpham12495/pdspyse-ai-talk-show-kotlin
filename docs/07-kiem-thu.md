@@ -1,7 +1,7 @@
 # Tài Liệu Kiểm Thử & CI/CD
 
 **Vai trò:** Kiến Trúc Sư QA
-**Dấu thời gian:** 2026-03-29
+**Dấu thời gian:** 2026-03-31
 
 ---
 
@@ -511,8 +511,9 @@ AND:   Chọn nhân vật "Host" + "Expert" → nhấn "✨ Tạo nội dung"
 THEN:  CircularProgressIndicator hiển thị (Loading)
 AND:   Sau 5-15 giây: TalkShowOutput hiển thị với 4 sections
 
-WHEN:  Nhấn "💾 Lưu tập" → chọn mood "Nghiêm túc" → thêm tag "công nghệ" → Lưu
-THEN:  UiState.Success → Snackbar "Đã lưu tập thành công"
+WHEN:  Nhấn "💾 Lưu tập" → SaveEpisodeDialog mở
+AND:   Chọn mood "Nghiêm túc" qua ExposedDropdownMenuBox → chọn tag "công nghệ" qua Checkbox → Lưu
+THEN:  UiState.Success → Toast "Đã lưu tập thành công" (non-blocking)
 
 WHEN:  Chuyển sang tab "Episodes" (biểu tượng video)
 THEN:  Tập vừa lưu xuất hiện trong LazyColumn với EpisodeCard
@@ -526,12 +527,12 @@ WHEN:  Vào tab "Feed" (biểu tượng forum)
 THEN:  LazyColumn với EpisodeCards (showSocialActions = true)
 
 WHEN:  Nhấn nút ❤️ trên tập đầu tiên (chưa like)
-THEN:  Optimistic update: icon ❤️ filled, số like tăng +1
-AND:   Background: POST /rest/v1/likes
+THEN:  Optimistic update: icon ❤️ filled, likeCount tăng +1, isLikedByMe = true ngay lập tức
+AND:   Background: POST /rest/v1/likes (rollback nếu lỗi)
 
 WHEN:  Nhấn lại ❤️ (đã like)
-THEN:  Optimistic update: icon ❤️ outline, số like giảm -1
-AND:   Background: DELETE /rest/v1/likes
+THEN:  Optimistic update: icon ❤️ outline, likeCount giảm -1, isLikedByMe = false ngay lập tức
+AND:   Background: DELETE /rest/v1/likes (rollback nếu lỗi)
 
 WHEN:  Nhấn vào tập để xem chi tiết
 THEN:  Điều hướng sang EpisodeDetailScreen
@@ -539,7 +540,7 @@ AND:   TalkShowOutput hiển thị đầy đủ nội dung
 AND:   CommentSection hiển thị bên dưới
 
 WHEN:  Nhập bình luận "Hay quá!" → nhấn Send
-THEN:  POST /rest/v1/comments → bình luận xuất hiện trong list
+THEN:  POST /rest/v1/comments (Result<Unit>) → getComments() reload → bình luận xuất hiện trong list cùng author.email
 
 WHEN:  Nhấn nút Share (biểu tượng share)
 THEN:  Nội dung được copy vào clipboard
@@ -555,9 +556,12 @@ AND:   Nhân vật mặc định có Star icon, không có nút Edit/Delete
 
 WHEN:  Nhấn FAB "Tạo nhân vật"
 THEN:  Điều hướng đến PersonaBuilderScreen (create mode)
+AND:   PersonaViewModel được dùng chung (scoped to "Personas" route)
 
 WHEN:  Nhập tên "Triết Gia" → nhập mô tả → chọn keywords "triết học", "logic" → Tạo
-THEN:  POST /rest/v1/personas → điều hướng về PersonaListScreen
+THEN:  POST /rest/v1/personas (insert-then-fetch pattern)
+AND:   Toast.makeText "Đã tạo nhân vật" hiển thị (non-blocking)
+AND:   Điều hướng ngay về PersonaListScreen
 AND:   Grid hiển thị 6 nhân vật (5 default + 1 custom)
 AND:   Nhân vật custom có nút Edit và Delete
 
@@ -582,7 +586,11 @@ AND:   PATCH /rest/v1/profiles với avatar_url mới
 AND:   AsyncImage cập nhật hiển thị ảnh mới (với crossfade)
 
 WHEN:  Sửa display_name → nhấn Lưu
-THEN:  PATCH /rest/v1/profiles → Snackbar "Đã lưu thay đổi"
+THEN:  PATCH /rest/v1/profiles → thông báo "Đã lưu thay đổi"
+
+WHEN:  Nhấn vào trường date_of_birth
+THEN:  DatePickerDialog (Material3) mở — không nhập text thủ công
+AND:   Chọn ngày → PATCH /rest/v1/profiles với date_of_birth mới
 
 WHEN:  Nhấn "Đăng xuất"
 THEN:  POST /auth/v1/logout → isLoggedIn = false → điều hướng về LoginScreen
@@ -720,18 +728,21 @@ jobs:
 - [ ] Đăng nhập / Đăng xuất
 - [ ] Tạo talk show với cả 3 tones (Light, Balanced, Deep Debate)
 - [ ] Tạo talk show với cả 3 độ dài (Short, Medium, Long)
-- [ ] Lưu tập với mood và tags
-- [ ] Xóa tập
-- [ ] Toggle public/private cho tập
-- [ ] Tạo nhân vật tùy chỉnh mới
+- [ ] Lưu tập với mood (ExposedDropdownMenuBox) và tags (Checkbox multi-select)
+- [ ] Lỗi lưu tập hiển thị trong SaveEpisodeDialog (không navigate đi)
+- [ ] Xóa tập — confirmation dialog xuất hiện trước khi xóa
+- [ ] Toggle public/private cho tập — UI cập nhật ngay (optimistic)
+- [ ] Tạo nhân vật tùy chỉnh mới — Toast thông báo + navigate ngay
 - [ ] Chỉnh sửa nhân vật tùy chỉnh
 - [ ] Xóa nhân vật tùy chỉnh
 - [ ] Không thể sửa/xóa nhân vật mặc định
-- [ ] Like/unlike tập trong Feed
-- [ ] Thêm bình luận
+- [ ] Like/unlike tập trong Feed — likeCount và isLikedByMe cập nhật ngay (optimistic)
+- [ ] Thêm bình luận — author.email hiển thị trong CommentItem
 - [ ] Share tập (copy to clipboard)
 - [ ] Upload ảnh đại diện
-- [ ] Chỉnh sửa display_name và date_of_birth
+- [ ] Chỉnh sửa display_name
+- [ ] Chỉnh sửa date_of_birth qua DatePickerDialog (Material3)
+- [ ] AccountInfoCard không hiển thị trường id
 
 ### Manual — Edge cases
 - [ ] Tạo talk show khi không chọn nhân vật → hiển thị error thân thiện

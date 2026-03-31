@@ -1,6 +1,6 @@
 # Nhật Ký Xây Dựng — Tổng Quan Dự Án
 
-**Dấu thời gian:** 2026-03-29
+**Dấu thời gian:** 2026-03-30
 **Vai trò:** Người Quan Sát Xây Dựng + Mentor Lập Trình Viên Cao Cấp + Điều Phối Viên Giáo Dục
 
 ---
@@ -27,10 +27,10 @@
 |-----------|-------|---------|
 | Xác thực người dùng | Email/password qua Supabase Auth | `LoginScreen`, `RegisterScreen` |
 | Tạo Talk Show | Nhập chủ đề, chọn phong cách/độ dài/nhân vật → Gemini API tạo nội dung | `GeneratorScreen` |
-| Quản lý tập | Xem, lọc theo mood/tag, sắp xếp, xóa, toggle công khai/riêng tư | `EpisodeListScreen`, `EpisodeDetailScreen` |
+| Quản lý tập | Xem, lọc theo mood/tag, sắp xếp, xóa (với confirmation dialog), toggle công khai/riêng tư | `EpisodeListScreen`, `EpisodeDetailScreen` |
 | Quản lý nhân vật | CRUD nhân vật tùy chỉnh với từ khóa tính cách; 5 nhân vật mặc định | `PersonaListScreen`, `PersonaBuilderScreen` |
-| Cộng đồng | Bảng tin tập công khai, thích (toggle), bình luận, chia sẻ | `FeedScreen`, `EpisodeDetailScreen` |
-| Hồ sơ cá nhân | Upload ảnh đại diện lên Supabase Storage, chỉnh sửa tên/ngày sinh | `ProfileScreen` |
+| Cộng đồng | Bảng tin tập công khai, thích (toggle + optimistic update), bình luận (hiển thị email tác giả), chia sẻ | `FeedScreen`, `EpisodeDetailScreen` |
+| Hồ sơ cá nhân | Upload ảnh đại diện lên Supabase Storage, chỉnh sửa tên/ngày sinh (DatePickerDialog) | `ProfileScreen` |
 
 ---
 
@@ -86,22 +86,25 @@ TalkShowApplication (@HiltAndroidApp)
                 │   │   ├── HighlightsCard (danh sách điểm nổi bật)
                 │   │   └── SummaryCard
                 │   └── SaveEpisodeDialog (AlertDialog)
-                │       ├── MoodSelector
-                │       ├── TagSelector (PREDEFINED_TAGS)
-                │       └── PublicToggle (Switch)
+                │       ├── MoodSelector (ExposedDropdownMenuBox — single select)
+                │       ├── TagSelector (multi-select với checkboxes)
+                │       ├── PublicToggle (Switch)
+                │       └── ErrorText (hiển thị lỗi ngay trong dialog)
                 │
                 ├── EpisodeListScreen                  [tab: Episodes]
                 │   ├── FilterBar (mood, tags)
                 │   └── LazyColumn → EpisodeCard (list)
+                │       └── DeleteButton → ConfirmationDialog
                 │
                 ├── PersonaListScreen                  [tab: Personas]
                 │   └── LazyVerticalGrid (2 cột) → PersonaCard
                 │       ├── [default] Star icon, no edit/delete
                 │       └── [custom] Edit + Delete buttons
+                │   (PersonaViewModel scoped to Personas route)
                 │
                 ├── FeedScreen                         [tab: Feed]
                 │   └── LazyColumn → EpisodeCard (showSocialActions=true)
-                │       ├── Like toggle (optimistic update)
+                │       ├── Like toggle (optimistic: likeCount + isLikedByMe cập nhật ngay)
                 │       ├── Comment → navigate EpisodeDetail
                 │       └── Share → clipboard + Snackbar
                 │
@@ -109,21 +112,24 @@ TalkShowApplication (@HiltAndroidApp)
                     ├── AsyncImage (Coil, CircleShape)
                     ├── AvatarUploadButton
                     ├── DisplayNameField
-                    ├── DateOfBirthField
+                    ├── DateOfBirthField (DatePickerDialog — Material3)
                     └── SignOutButton
+                    (AccountInfoCard không hiển thị ID nữa)
 
 [Màn hình phụ — không có bottom nav]
 ├── EpisodeDetailScreen
 │   ├── Header (topic, tags, mood)
-│   ├── PublicToggle (chỉ owner)
+│   ├── PublicToggle (chỉ owner; optimistic update _currentEpisode ngay)
 │   ├── TalkShowOutput (component dùng chung)
 │   └── CommentSection (component dùng chung)
-│       ├── LazyColumn → CommentItem
+│       ├── LazyColumn → CommentItem (hiển thị author.email)
 │       └── CommentInput + SendButton
+│   (EpisodeViewModel scoped to Episodes route; onBack gọi loadEpisodes() trước popBackStack)
 └── PersonaBuilderScreen
     ├── NameField
     ├── DescriptionField
-    └── KeywordGrid (FilterChip từ PERSONA_KEYWORD_OPTIONS)
+    ├── KeywordGrid (FilterChip từ PERSONA_KEYWORD_OPTIONS)
+    └── (thông báo thành công qua Toast.makeText — không block; điều hướng ngay sau khi lưu)
 ```
 
 ---
@@ -146,6 +152,7 @@ TalkShowApplication (@HiltAndroidApp)
 | Phase 12 | 2026-03-29 | 9 screens: Login, Register, Generator, EpisodeList, EpisodeDetail, PersonaList, PersonaBuilder, Feed, Profile | Mỗi screen = 1 file, inject ViewModel qua `hiltViewModel()` |
 | Phase 13 | 2026-03-29 | 3 shared components: TalkShowOutput, EpisodeCard, CommentSection | Tránh duplicate code; reuse tại nhiều màn hình |
 | Phase 14 | 2026-03-29 | Tài liệu tiếng Việt trong `docs/` | Dễ bảo trì cho team Việt Nam |
+| Phase 15 | 2026-03-30 | Cải thiện UX: optimistic updates, Toast thay Snackbar ở builder, DatePickerDialog, ExposedDropdownMenuBox, confirmation dialog khi xóa, author email trong comments, insert-then-fetch pattern cho Repositories | Cải thiện trải nghiệm người dùng và độ tin cậy dữ liệu |
 
 ---
 
@@ -153,7 +160,7 @@ TalkShowApplication (@HiltAndroidApp)
 
 ```json
 {
-  "tien_do_tong_the": "80%",
+  "tien_do_tong_the": "85%",
   "khai_niem_da_hoc": [
     {
       "khai_niem": "MVVM Architecture",
@@ -180,15 +187,15 @@ TalkShowApplication (@HiltAndroidApp)
       "muc_do": "Thành thạo"
     },
     {
-      "khai_niem": "Navigation Compose",
+      "khai_niem": "Navigation Compose + ViewModel Scoping",
       "file_minh_hoa": ["ui/navigation/AppNavigation.kt"],
-      "ky_nang": "Type-safe navigation, BottomNavigation, argument passing",
+      "ky_nang": "Type-safe navigation, BottomNavigation, argument passing, ViewModel scoped to NavBackStackEntry",
       "muc_do": "Thành thạo"
     },
     {
       "khai_niem": "Supabase Kotlin SDK v3.1.4",
       "file_minh_hoa": ["data/repository/*.kt"],
-      "ky_nang": "Auth, PostgREST queries, Storage upload, suspend functions",
+      "ky_nang": "Auth, PostgREST queries, Storage upload, suspend functions, insert-then-fetch pattern",
       "muc_do": "Thành thạo"
     },
     {
@@ -214,6 +221,18 @@ TalkShowApplication (@HiltAndroidApp)
       "file_minh_hoa": ["docs/04-database.md"],
       "ky_nang": "PostgreSQL security, mỗi user chỉ đọc/ghi data của mình",
       "muc_do": "Đã áp dụng"
+    },
+    {
+      "khai_niem": "Optimistic UI Updates",
+      "file_minh_hoa": ["viewmodel/FeedViewModel.kt", "ui/screen/episodes/EpisodeDetailScreen.kt"],
+      "ky_nang": "Cập nhật state ngay trên UI trước khi server xác nhận — trải nghiệm mượt mà hơn",
+      "muc_do": "Thành thạo"
+    },
+    {
+      "khai_niem": "Material3 DatePickerDialog",
+      "file_minh_hoa": ["ui/screen/profile/ProfileScreen.kt"],
+      "ky_nang": "Dùng DatePickerDialog của Material3 thay vì text input thủ công",
+      "muc_do": "Thành thạo"
     }
   ],
   "khoang_trong_kien_thuc": [

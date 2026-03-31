@@ -1,7 +1,7 @@
 # Tài Liệu UI Screens & Components
 
 **Vai trò:** Mentor Lập Trình Viên Cao Cấp
-**Dấu thời gian:** 2026-03-29
+**Dấu thời gian:** 2026-03-31
 
 ---
 
@@ -52,11 +52,12 @@ Người dùng nhập topic + chọn tone + length + personas
     → Button "✨ Tạo nội dung"
     → viewModel.generate()
     → generatorRepository.generateTalkShow()
-    → Supabase Edge Function → Gemini API
+    → Gemini REST API (HttpURLConnection)
     → UiState.Success<GeneratedContent>
     → TalkShowOutput hiển thị kết quả
     → Button "💾 Lưu tập" → SaveEpisodeDialog
     → viewModel.saveEpisode(mood, tags, isPublic)
+    → Khi lưu thành công: Toast.makeText (non-blocking)
 ```
 
 **Key Components:**
@@ -79,6 +80,16 @@ FilterChip(
             else selectedPersonas + persona
     }
 )
+```
+
+**SaveEpisodeDialog — cấu trúc chi tiết:**
+```
+AlertDialog
+├── MoodSelector: ExposedDropdownMenuBox (single select — rõ ràng hơn FilterChip)
+├── TagSelector: danh sách Checkbox + Text (multi-select)
+├── PublicToggle: Switch
+├── ErrorText: hiển thị lỗi ngay trong dialog nếu save thất bại
+└── Buttons: Hủy / Lưu
 ```
 
 **State Management:**
@@ -135,12 +146,13 @@ val PERSONA_COLORS = mapOf(
 ## 4. EpisodeListScreen
 
 **Route:** `/episodes`
-**ViewModel:** `EpisodeViewModel`
+**ViewModel:** `EpisodeViewModel` (scoped to route `Episodes` — dùng chung với EpisodeDetailScreen)
 
 **Features:**
 - `LazyColumn` hiển thị danh sách với `EpisodeCard`
 - FilterBottomSheet: lọc theo mood
 - Empty state khi không có tập nào
+- Nút xóa (delete icon đỏ) trên mỗi `EpisodeCard` — kích hoạt confirmation dialog trước khi xóa
 
 **Filtering logic (trong ViewModel):**
 ```kotlin
@@ -155,27 +167,47 @@ fun filteredEpisodes(): List<Episode> {
 }
 ```
 
+**Luồng xóa tập (delete flow):**
+```
+Người dùng nhấn nút delete icon (đỏ) trên EpisodeCard
+    → EpisodeCard gọi onDelete callback
+    → EpisodeListScreen hiển thị AlertDialog xác nhận
+    → Người dùng xác nhận → viewModel.deleteEpisode(id)
+    → DELETE /rest/v1/episodes → reload danh sách
+```
+
 ---
 
 ## 5. EpisodeDetailScreen
 
 **Route:** `/episode/{id}`
-**ViewModels:** `EpisodeViewModel`, `FeedViewModel`, `AuthViewModel`
+**ViewModels:** `EpisodeViewModel` (scoped to "Episodes" route — dùng chung với EpisodeListScreen), `FeedViewModel`, `AuthViewModel`
 
 **Sections:**
 1. Header: topic, tags, mood chips
-2. Public toggle (chỉ hiện với owner)
+2. Public toggle (chỉ hiện với owner) — cập nhật `_currentEpisode` ngay lập tức (optimistic)
 3. `TalkShowOutput` — full content
-4. `CommentSection` (chỉ hiện với public episodes)
+4. `CommentSection` (chỉ hiện với public episodes) — mỗi `CommentItem` hiển thị `author.email`
 
-**Toggle public:**
+**Toggle public (optimistic update):**
 ```kotlin
 Switch(
     checked = episode.isPublic,
     onCheckedChange = { isPublic ->
+        // _currentEpisode cập nhật ngay, không đợi server
         episodeViewModel.togglePublic(episode.id, isPublic)
     }
 )
+```
+
+**Back navigation:**
+```kotlin
+// onBack từ EpisodeDetail gọi loadEpisodes() trước popBackStack
+// để EpisodeListScreen phản ánh bất kỳ thay đổi nào từ detail screen
+onBack = {
+    episodeViewModel.loadEpisodes()
+    navController.popBackStack()
+}
 ```
 
 ---
@@ -197,7 +229,7 @@ Switch(
 ## 7. PersonaBuilderScreen
 
 **Route:** `/persona_builder?id={id?}`
-**ViewModel:** `PersonaViewModel`
+**ViewModel:** `PersonaViewModel` (scoped to "Personas" route — dùng chung với PersonaListScreen)
 
 **Chế độ:**
 - `personaId == null` → tạo mới
@@ -207,6 +239,10 @@ Switch(
 - `name`: OutlinedTextField
 - `description`: OutlinedTextField (maxLines = 4)
 - `keywords`: FilterChip grid từ `PERSONA_KEYWORD_OPTIONS`
+
+**Thông báo và điều hướng sau khi lưu:**
+- Dùng `Toast.makeText` (non-blocking) thay vì Snackbar để thông báo thành công
+- Điều hướng ngay về `PersonaListScreen` sau khi lưu thành công — không đợi Toast biến mất
 
 ---
 
@@ -221,20 +257,29 @@ Switch(
 - Share: copy text to clipboard → Snackbar confirmation
 - Comment: navigate to EpisodeDetail
 
-**Like flow:**
+**Like flow (optimistic update):**
 ```kotlin
 // FeedScreen
 onLike = { viewModel.toggleLike(episode.id) }
 
-// FeedViewModel
+// FeedViewModel — cập nhật likeCount + isLikedByMe ngay, không đợi server
 fun toggleLike(episodeId: String) {
     viewModelScope.launch {
-        val result = feedRepository.toggleLike(episodeId)
-        result.onSuccess { isLiked ->
-            _likedEpisodes.update { current ->
-                if (isLiked) current + episodeId else current - episodeId
+        // 1. Cập nhật UI ngay (optimistic)
+        _feed.update { list ->
+            list.map { ep ->
+                if (ep.id == episodeId) {
+                    val nowLiked = !ep.isLikedByMe
+                    ep.copy(
+                        isLikedByMe = nowLiked,
+                        likeCount = if (nowLiked) ep.likeCount + 1 else ep.likeCount - 1
+                    )
+                } else ep
             }
         }
+        // 2. Gọi server; rollback nếu lỗi
+        feedRepository.toggleLike(episodeId)
+            .onFailure { /* rollback _feed state */ }
     }
 }
 ```
@@ -245,6 +290,10 @@ fun toggleLike(episodeId: String) {
 
 **Route:** `/profile`
 **ViewModels:** `ProfileViewModel`, `AuthViewModel`
+
+**Thay đổi UI (2026-03-31):**
+- `date_of_birth` được chọn qua `DatePickerDialog` của Material3 (không nhập tay bằng text field)
+- `AccountInfoCard` không còn hiển thị trường `id` — chỉ hiển thị email, display_name, date_of_birth
 
 **Avatar upload flow:**
 ```kotlin
@@ -288,10 +337,26 @@ NavHost(startDestination = ...) {
     composable("login")    { LoginScreen(...) }
     composable("register") { RegisterScreen(...) }
     composable("generator"){ GeneratorScreen() }
-    composable("episodes") { EpisodeListScreen(...) }
-    composable("episode/{id}") { EpisodeDetailScreen(id) }
-    composable("personas") { PersonaListScreen(...) }
-    composable("persona_builder?id={id}") { PersonaBuilderScreen(id) }
+
+    // EpisodeViewModel scoped to "Episodes" route — dùng chung list + detail
+    navigation(startDestination = "episode_list", route = "Episodes") {
+        composable("episode_list") { EpisodeListScreen(...) }
+        composable("episode/{id}") {
+            EpisodeDetailScreen(
+                onBack = {
+                    episodeViewModel.loadEpisodes()   // refresh list trước khi back
+                    navController.popBackStack()
+                }
+            )
+        }
+    }
+
+    // PersonaViewModel scoped to "Personas" route — dùng chung list + builder
+    navigation(startDestination = "persona_list", route = "Personas") {
+        composable("persona_list") { PersonaListScreen(...) }
+        composable("persona_builder?id={id}") { PersonaBuilderScreen(...) }
+    }
+
     composable("feed")     { FeedScreen(...) }
     composable("profile")  { ProfileScreen(...) }
 }

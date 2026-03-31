@@ -120,20 +120,32 @@ fun AppNavigation() {
             composable(Screen.Generator.route) {
                 GeneratorScreen()
             }
-            composable(Screen.Episodes.route) {
+            composable(Screen.Episodes.route) { entry ->
+                val episodeViewModel: com.phuocpham.pdspyseaitalkshow.viewmodel.EpisodeViewModel =
+                    hiltViewModel(entry)
                 EpisodeListScreen(
                     onEpisodeClick = { id ->
                         navController.navigate(Screen.EpisodeDetail.createRoute(id))
-                    }
+                    },
+                    viewModel = episodeViewModel
                 )
             }
             composable(
                 route = Screen.EpisodeDetail.route,
                 arguments = listOf(navArgument("id") { type = NavType.StringType })
             ) { backStackEntry ->
+                val parentEntry = remember(backStackEntry) {
+                    navController.getBackStackEntry(Screen.Episodes.route)
+                }
+                val episodeViewModel: com.phuocpham.pdspyseaitalkshow.viewmodel.EpisodeViewModel =
+                    hiltViewModel(parentEntry)
                 EpisodeDetailScreen(
                     episodeId = backStackEntry.arguments?.getString("id") ?: "",
-                    onBack = { navController.popBackStack() }
+                    onBack = {
+                        episodeViewModel.loadEpisodes()
+                        navController.popBackStack()
+                    },
+                    episodeViewModel = episodeViewModel
                 )
             }
             composable(Screen.Personas.route) { entry ->

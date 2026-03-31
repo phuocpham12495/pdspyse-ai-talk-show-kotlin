@@ -2,7 +2,7 @@
 
 Tài liệu kỹ thuật đầy đủ bằng tiếng Việt, được tổ chức theo các vai trò từ CLAUDE.md.
 
-**Cập nhật lần cuối:** 2026-03-29
+**Cập nhật lần cuối:** 2026-03-31
 
 ---
 
@@ -95,7 +95,9 @@ AppModule (Hilt)
 │   ├── AuthRepository ← AuthViewModel ← LoginScreen / RegisterScreen
 │   ├── ProfileRepository ← ProfileViewModel ← ProfileScreen
 │   ├── PersonaRepository ← PersonaViewModel ← PersonaListScreen / PersonaBuilderScreen
+│   │                     (PersonaViewModel scoped to "Personas" route — dùng chung list + builder)
 │   ├── EpisodeRepository ← EpisodeViewModel ← EpisodeListScreen / EpisodeDetailScreen
+│   │                     (EpisodeViewModel scoped to "Episodes" route — dùng chung với detail)
 │   │                     ← GeneratorViewModel ← GeneratorScreen
 │   ├── GeneratorRepository ← GeneratorViewModel ← GeneratorScreen
 │   └── FeedRepository ← FeedViewModel ← FeedScreen / EpisodeDetailScreen

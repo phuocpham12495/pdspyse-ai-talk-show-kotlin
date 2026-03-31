@@ -1,7 +1,7 @@
 # Hướng Dẫn Cài Đặt & DevOps
 
 **Vai trò:** Kỹ Sư DevOps
-**Dấu thời gian:** 2026-03-29
+**Dấu thời gian:** 2026-03-30
 
 ---
 
@@ -53,6 +53,7 @@ GEMINI_API_KEY=AIzaSy...
 ```
 
 > **QUAN TRỌNG:** KHÔNG commit `local.properties` lên git. File này đã có trong `.gitignore`.
+> File `.gitignore` cũng bảo vệ thêm: `*.env`, `keystore.properties`, `google-services.json`.
 > Supabase URL không phải secret, đã hardcode trong `SupabaseClient.kt`:
 > `https://tvearuykhzwtbpzzomvr.supabase.co`
 
@@ -92,6 +93,21 @@ adb shell am start -n com.phuocpham.pdspyseaitalkshow/.MainActivity
 | `sdk.dir` | `local.properties` | Tự động | Đường dẫn Android SDK (Android Studio điền) |
 | `SUPABASE_ANON_KEY` | `local.properties` | Bắt buộc | Supabase anonymous key (semi-public, RLS bảo vệ) |
 | `GEMINI_API_KEY` | `local.properties` | Bắt buộc | Google Gemini API key (private, không commit) |
+
+**Các file bị ignore trong .gitignore (cập nhật 2026-03-30):**
+```gitignore
+# Secrets
+local.properties
+*.env
+keystore.properties
+google-services.json
+
+# Keystore
+*.jks
+*.keystore
+```
+
+`local.properties.example` đã được tạo và commit vào repo — dùng làm mẫu khi setup môi trường mới.
 
 **Cách `app/build.gradle.kts` đọc keys:**
 ```kotlin
@@ -149,6 +165,8 @@ buildTypes {
 }
 ```
 
+> Lưu ý: Thông tin keystore (`KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) cũng lưu trong `local.properties` và được bảo vệ bởi `.gitignore`. Không sử dụng file `keystore.properties` riêng (đã thêm vào gitignore).
+
 ---
 
 ## Cấu trúc thư mục đầy đủ
@@ -172,34 +190,34 @@ pdspyse-ai-talk-show-kotlin/
 │       │   │   │   └── repository/
 │       │   │   │       ├── AuthRepository.kt     # signIn, signUp, signOut
 │       │   │   │       ├── ProfileRepository.kt  # getProfile, updateProfile, uploadAvatar
-│       │   │   │       ├── PersonaRepository.kt  # getPersonas, createPersona, update, delete
-│       │   │   │       ├── EpisodeRepository.kt  # getEpisodes, saveEpisode, delete, togglePublic
+│       │   │   │       ├── PersonaRepository.kt  # getPersonas, createPersona (insert-then-fetch), update, delete
+│       │   │   │       ├── EpisodeRepository.kt  # getEpisodes, saveEpisode (insert-then-fetch), delete, togglePublic
 │       │   │   │       ├── GeneratorRepository.kt # Gemini REST via HttpURLConnection
-│       │   │   │       └── FeedRepository.kt     # getPublicEpisodes, toggleLike, getComments, addComment
+│       │   │   │       └── FeedRepository.kt     # getPublicEpisodes, toggleLike, getComments (enrich email), addComment
 │       │   │   ├── di/
 │       │   │   │   └── AppModule.kt              # @Provides SupabaseClient + Repositories
 │       │   │   ├── ui/
 │       │   │   │   ├── navigation/
-│       │   │   │   │   └── AppNavigation.kt      # NavHost, BottomNavigation, routes
+│       │   │   │   │   └── AppNavigation.kt      # NavHost, BottomNavigation, routes, ViewModel scoping
 │       │   │   │   ├── screen/
 │       │   │   │   │   ├── auth/
 │       │   │   │   │   │   ├── LoginScreen.kt
 │       │   │   │   │   │   └── RegisterScreen.kt
 │       │   │   │   │   ├── generator/
-│       │   │   │   │   │   └── GeneratorScreen.kt
+│       │   │   │   │   │   └── GeneratorScreen.kt  # SaveEpisodeDialog: ExposedDropdownMenuBox + checkboxes
 │       │   │   │   │   ├── episodes/
-│       │   │   │   │   │   ├── EpisodeListScreen.kt
-│       │   │   │   │   │   └── EpisodeDetailScreen.kt
+│       │   │   │   │   │   ├── EpisodeListScreen.kt    # Delete với confirmation dialog
+│       │   │   │   │   │   └── EpisodeDetailScreen.kt  # Optimistic togglePublic
 │       │   │   │   │   ├── personas/
 │       │   │   │   │   │   ├── PersonaListScreen.kt
-│       │   │   │   │   │   └── PersonaBuilderScreen.kt
+│       │   │   │   │   │   └── PersonaBuilderScreen.kt  # Toast thay Snackbar; navigate ngay sau lưu
 │       │   │   │   │   ├── feed/
 │       │   │   │   │   │   └── FeedScreen.kt
 │       │   │   │   │   └── profile/
-│       │   │   │   │       └── ProfileScreen.kt
+│       │   │   │   │       └── ProfileScreen.kt    # DatePickerDialog; không hiện ID
 │       │   │   │   ├── component/
 │       │   │   │   │   ├── TalkShowOutput.kt     # Shared: GeneratorScreen + EpisodeDetailScreen
-│       │   │   │   │   ├── EpisodeCard.kt        # Shared: EpisodeListScreen + FeedScreen
+│       │   │   │   │   ├── EpisodeCard.kt        # Shared: EpisodeListScreen + FeedScreen; hiện author.email
 │       │   │   │   │   └── CommentSection.kt     # Shared: EpisodeDetailScreen
 │       │   │   │   └── theme/
 │       │   │   │       ├── Color.kt              # Purple #6C5CE7, brand colors
@@ -211,7 +229,7 @@ pdspyse-ai-talk-show-kotlin/
 │       │   │       ├── PersonaViewModel.kt
 │       │   │       ├── EpisodeViewModel.kt
 │       │   │       ├── GeneratorViewModel.kt
-│       │   │       └── FeedViewModel.kt
+│       │   │       └── FeedViewModel.kt          # toggleLike với optimistic update (likeCount + isLikedByMe)
 │       │   └── res/
 │       │       ├── values/
 │       │       │   └── strings.xml
@@ -225,6 +243,7 @@ pdspyse-ai-talk-show-kotlin/
 ├── settings.gradle.kts                # Module includes
 ├── local.properties                   # API keys (KHÔNG commit)
 ├── local.properties.example           # Mẫu config (commit được)
+├── .gitignore                         # Bao gồm: *.env, keystore.properties, google-services.json
 └── docs/                              # Tài liệu tiếng Việt
 ```
 

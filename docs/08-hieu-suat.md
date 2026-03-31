@@ -1,7 +1,7 @@
 # Đánh Giá Hiệu Năng & Bảo Mật
 
 **Vai trò:** Kỹ Sư Hiệu Năng
-**Dấu thời gian:** 2026-03-29
+**Dấu thời gian:** 2026-03-31
 
 ---
 
@@ -196,9 +196,13 @@ Chặn HTTP cleartext cho production domains — chỉ cho phép HTTPS.
 ```gitignore
 # Secrets — TUYỆT ĐỐI KHÔNG COMMIT
 local.properties
+*.env
+keystore.properties
+google-services.json
+
+# Keystore files
 *.jks
 *.keystore
-google-services.json   # nếu dùng Firebase
 
 # Build outputs
 build/
@@ -208,8 +212,9 @@ app/build/
 # Android Studio
 .idea/
 *.iml
-local.properties
 ```
+
+`local.properties.example` đã được commit vào repo — dùng làm mẫu khi setup môi trường mới (xem `03-cai-dat.md`).
 
 ---
 
@@ -299,6 +304,17 @@ View → Tool Windows → Profiler → chọn process app
 - [x] EpisodeCard (shared component, showSocialActions param)
 
 ### Sprint 5 — Polish (In Progress)
+- [x] Optimistic updates: `FeedViewModel.toggleLike()` cập nhật `likeCount` + `isLikedByMe` ngay
+- [x] Optimistic toggle public trong `EpisodeDetailScreen`
+- [x] `SaveEpisodeDialog`: `ExposedDropdownMenuBox` cho Mood, Checkbox multi-select cho Tags, error hiển thị trong dialog
+- [x] `PersonaBuilderScreen`: `Toast.makeText` thay Snackbar, navigate ngay sau lưu
+- [x] `EpisodeListScreen`: confirmation dialog trước khi xóa tập
+- [x] `ProfileScreen`: `DatePickerDialog` Material3, bỏ id khỏi AccountInfoCard
+- [x] `EpisodeCard`: hiển thị `author.email`, nút delete icon đỏ với `onDelete` callback
+- [x] `FeedRepository.getComments()`: enrich author email; `addComment()` trả về `Result<Unit>`
+- [x] Insert-then-fetch pattern cho `EpisodeRepository`, `PersonaRepository`, tag handling
+- [x] `AppNavigation`: ViewModel scoping cho Personas và Episodes routes; `onBack` gọi `loadEpisodes()`
+- [x] `.gitignore`: thêm `*.env`, `keystore.properties`, `google-services.json`; tạo `local.properties.example`
 - [ ] Unit tests: AuthViewModel, GeneratorViewModel, EpisodeViewModel
 - [ ] UI tests: LoginScreen, GeneratorScreen
 - [ ] ProGuard rules hoàn chỉnh

@@ -1,7 +1,7 @@
 # Cơ Sở Dữ Liệu — Schema & RLS Policies
 
 **Vai trò:** Người Viết Kỹ Thuật
-**Dấu thời gian:** 2026-03-29
+**Dấu thời gian:** 2026-03-30
 
 ---
 
@@ -38,6 +38,7 @@ auth.users (Supabase built-in)
     │       └── comments (1:many)
     │               episode_id → episodes.id
     │               user_id → auth.users.id
+    │               (FeedRepository.getComments() enrich thêm email từ auth.users)
     │
     └── tags (shared lookup table)
 ```
@@ -74,6 +75,8 @@ data class UserProfile(
 )
 ```
 
+**Lưu ý UI:** `ProfileScreen` không hiển thị `id` nữa trong AccountInfoCard. Chỉ hiển thị email, display_name và date_of_birth.
+
 ---
 
 ### 2. personas
@@ -108,6 +111,17 @@ CREATE TABLE personas (
 | Moderator | Người điều phối trung lập |
 | Villain | Phản diện tranh luận cực đoan |
 
+**Insert-then-fetch pattern trong `PersonaRepository.createPersona()`:**
+```kotlin
+// 1. Insert
+client.postgrest["personas"].insert(personaMap)
+// 2. Fetch lại bản ghi mới nhất của user
+val created = client.postgrest["personas"]
+    .select { filter { eq("user_id", userId); order("created_at", Order.DESCENDING); limit(1) } }
+    .decodeSingle<Persona>()
+return Result.success(created)
+```
+
 ---
 
 ### 3. episodes
@@ -140,6 +154,30 @@ CREATE TABLE episodes (
     "Điểm thú vị 2"
   ],
   "summary": "Tóm lại buổi hôm nay..."
+}
+```
+
+**Insert-then-fetch pattern trong `EpisodeRepository.saveEpisode()`:**
+```kotlin
+// 1. Insert episode
+client.postgrest["episodes"].insert(episodeMap)
+// 2. Fetch lại episode vừa tạo (mới nhất của user)
+val saved = client.postgrest["episodes"]
+    .select { filter { eq("user_id", userId); order("created_at", Order.DESCENDING); limit(1) } }
+    .decodeSingle<Episode>()
+
+// 3. Xử lý tags: insert-then-fetch cho từng tag
+tags.forEach { tagName ->
+    // Insert tag nếu chưa có
+    client.postgrest["tags"].upsert(mapOf("name" to tagName))
+    // Fetch lại tag id
+    val tag = client.postgrest["tags"]
+        .select { filter { eq("name", tagName) } }
+        .decodeSingle<Tag>()
+    // Liên kết episode-tag
+    client.postgrest["episode_tags"].insert(
+        mapOf("episode_id" to saved.id, "tag_id" to tag.id)
+    )
 }
 ```
 
@@ -187,6 +225,10 @@ CREATE TABLE comments (
     created_at  TIMESTAMPTZ DEFAULT NOW()
 );
 ```
+
+**Enrich author email:** `FeedRepository.getComments()` join thêm email từ `auth.users` (hoặc `profiles`) để hiển thị trong `CommentItem`. Email được dùng làm định danh tác giả trực quan cho người đọc.
+
+**`addComment()` trả về `Result<Unit>`** — không dùng `decodeSingle` sau insert, phù hợp với pattern insert-then-list.
 
 ---
 

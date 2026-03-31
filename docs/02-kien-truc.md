@@ -1,6 +1,6 @@
 # Kiểm Toán Kiến Trúc — ADR (Architecture Decision Records)
 
-**Dấu thời gian:** 2026-03-29
+**Dấu thời gian:** 2026-03-30
 **Vai trò:** Kiểm Toán Kiến Trúc + Mentor Lập Trình Viên Cao Cấp
 
 ---
@@ -115,14 +115,28 @@ val supabase = createSupabaseClient(
 | `Postgrest` | CRUD trên tất cả bảng | Tất cả repositories |
 | `Storage` | Upload/đọc avatar | `ProfileRepository` |
 
+**Pattern insert-then-fetch (áp dụng từ 2026-03-30):**
+
+Thay vì dùng `decodeSingle` trực tiếp sau `insert` (không tin cậy với một số phiên bản SDK), các repository hiện dùng pattern insert trước, sau đó fetch lại bản ghi vừa tạo:
+
+```kotlin
+// EpisodeRepository.saveEpisode() — insert, sau đó fetch lại
+client.postgrest["episodes"].insert(episodeMap)
+val saved = client.postgrest["episodes"]
+    .select { filter { eq("user_id", userId); order("created_at", Order.DESCENDING); limit(1) } }
+    .decodeSingle<Episode>()
+
+// Tương tự cho PersonaRepository.createPersona() và tag insert trong saveEpisode()
+```
+
 **Lý do:**
-- Tái sử dụng schema, RLS policies, trigger, dữ liệu hiện có từ React app
-- Kotlin SDK sử dụng suspend functions native — tích hợp tốt với coroutines
-- Không cần migrate backend hay viết lại API
+- Tránh lỗi JSON decode không nhất quán ngay sau INSERT
+- Đảm bảo dữ liệu trả về phản ánh đúng trạng thái server (bao gồm cả defaults, triggers)
 
 **Đánh đổi:**
 - SDK còn tương đối mới, có thể thay đổi API giữa các phiên bản
 - `ktor-client-android` là transitive dependency cần khai báo tường minh
+- Insert-then-fetch tạo thêm 1 network round-trip khi tạo bản ghi mới
 
 ---
 
@@ -215,6 +229,11 @@ val PERSONA_COLORS = mapOf(
 // Custom personas: Color(0xFFAB47BC) — Tím
 ```
 
+**Lựa chọn component đáng chú ý:**
+- `ExposedDropdownMenuBox` cho Mood selector trong `SaveEpisodeDialog` (single select, rõ ràng hơn FilterChip)
+- `DatePickerDialog` (Material3) cho ngày sinh trong `ProfileScreen` (thay thế text input thủ công)
+- `Toast.makeText` (non-blocking) thay Snackbar ở `PersonaBuilderScreen` và `GeneratorScreen` khi lưu thành công — không chặn navigation
+
 **Lý do:**
 - Declarative UI giống React — dễ chuyển đổi pattern từ web app
 - Material 3 theming system mạnh mẽ, built-in dark mode
@@ -271,6 +290,48 @@ val selectedLength = MutableStateFlow(ConversationLength.MEDIUM)
 val selectedPersonas = MutableStateFlow<List<Persona>>(emptyList())
 ```
 
+**Optimistic updates (áp dụng từ 2026-03-30):**
+
+`FeedViewModel.toggleLike()` cập nhật cả `likeCount` và `isLikedByMe` trong `_feed` state ngay lập tức trước khi server xác nhận:
+
+```kotlin
+// FeedViewModel — optimistic update
+fun toggleLike(episodeId: String) {
+    viewModelScope.launch {
+        // 1. Cập nhật UI ngay (optimistic)
+        _feed.update { list ->
+            list.map { ep ->
+                if (ep.id == episodeId) {
+                    val nowLiked = !ep.isLikedByMe
+                    ep.copy(
+                        isLikedByMe = nowLiked,
+                        likeCount = if (nowLiked) ep.likeCount + 1 else ep.likeCount - 1
+                    )
+                } else ep
+            }
+        }
+        // 2. Gọi server (background)
+        feedRepository.toggleLike(episodeId)
+            .onFailure {
+                // Rollback nếu server lỗi
+                _feed.update { list ->
+                    list.map { ep ->
+                        if (ep.id == episodeId) {
+                            val revert = !ep.isLikedByMe
+                            ep.copy(
+                                isLikedByMe = revert,
+                                likeCount = if (revert) ep.likeCount + 1 else ep.likeCount - 1
+                            )
+                        } else ep
+                    }
+                }
+            }
+    }
+}
+```
+
+`EpisodeDetailScreen` cũng cập nhật `_currentEpisode` ngay khi toggle public/private (không đợi server).
+
 **Lý do StateFlow thay vì LiveData:**
 - Kotlin-first, hỗ trợ backpressure
 - Tích hợp tốt với coroutines (`viewModelScope.launch`)
@@ -308,6 +369,57 @@ AsyncImage(
 
 ---
 
+## ADR-008: Navigation — ViewModel Scoping theo Route
+
+**Quyết định:** Scope `PersonaViewModel` cho route `Personas` và `EpisodeViewModel` cho route `Episodes` thay vì dùng ViewModel độc lập ở mỗi screen.
+
+**Triển khai trong AppNavigation.kt:**
+```kotlin
+// PersonaViewModel dùng chung giữa PersonaListScreen và PersonaBuilderScreen
+navigation(startDestination = "persona_list", route = "Personas") {
+    composable("persona_list") { backStackEntry ->
+        val parentEntry = remember(backStackEntry) {
+            navController.getBackStackEntry("Personas")
+        }
+        val personaViewModel: PersonaViewModel = hiltViewModel(parentEntry)
+        PersonaListScreen(viewModel = personaViewModel, ...)
+    }
+    composable("persona_builder?id={id}") { backStackEntry ->
+        val parentEntry = remember(backStackEntry) {
+            navController.getBackStackEntry("Personas")
+        }
+        val personaViewModel: PersonaViewModel = hiltViewModel(parentEntry)
+        PersonaBuilderScreen(viewModel = personaViewModel, ...)
+    }
+}
+
+// EpisodeViewModel dùng chung giữa EpisodeListScreen và EpisodeDetailScreen
+// onBack từ EpisodeDetailScreen gọi loadEpisodes() trước popBackStack
+navigation(startDestination = "episode_list", route = "Episodes") {
+    composable("episode_list") { ... }
+    composable("episode/{id}") { backStackEntry ->
+        val parentEntry = remember(backStackEntry) {
+            navController.getBackStackEntry("Episodes")
+        }
+        val episodeViewModel: EpisodeViewModel = hiltViewModel(parentEntry)
+        EpisodeDetailScreen(
+            ...,
+            onBack = {
+                episodeViewModel.loadEpisodes()
+                navController.popBackStack()
+            }
+        )
+    }
+}
+```
+
+**Lý do:**
+- Tránh reload dữ liệu không cần thiết khi navigate giữa các screen liên quan
+- State được giữ nhất quán: cập nhật trong detail screen phản ánh ngay về list screen
+- `loadEpisodes()` trước `popBackStack` đảm bảo list cập nhật sau khi user thay đổi episode
+
+---
+
 ## Sơ đồ dependency giữa các module
 
 ```
@@ -322,11 +434,11 @@ AppModule (@InstallIn SingletonComponent)
 │   │       ← ProfileScreen
 │   │
 │   ├── @Inject PersonaRepository
-│   │   └── @HiltViewModel PersonaViewModel
+│   │   └── @HiltViewModel PersonaViewModel (scoped to "Personas" route)
 │   │       ← PersonaListScreen, PersonaBuilderScreen, GeneratorScreen
 │   │
 │   ├── @Inject EpisodeRepository
-│   │   ├── @HiltViewModel EpisodeViewModel
+│   │   ├── @HiltViewModel EpisodeViewModel (scoped to "Episodes" route)
 │   │   │   ← EpisodeListScreen, EpisodeDetailScreen
 │   │   └── @HiltViewModel GeneratorViewModel (cũng inject EpisodeRepository để save)
 │   │       ← GeneratorScreen
@@ -373,16 +485,30 @@ Screen recompose (declarative — chỉ re-render phần thay đổi)
 Hiển thị content / error card / empty state
 ```
 
+**Optimistic update (FeedViewModel, EpisodeDetailScreen):**
+```
+Người dùng nhấn Like / Toggle Public
+    ↓
+ViewModel — cập nhật _feed / _currentEpisode ngay lập tức
+    ↓
+UI recompose ngay (không đợi server)
+    ↓
+Background: gọi Repository → server
+    ↓ (nếu lỗi)
+ViewModel — rollback state về giá trị trước
+```
+
 ---
 
 ## Chiến lược fetch và cache dữ liệu
 
 | Dữ liệu | Cách fetch | Cache | Refresh |
 |---------|-----------|-------|---------|
-| Danh sách episodes | `EpisodeRepository.getEpisodes()` khi vào màn hình | StateFlow trong ViewModel | Pull-to-refresh / back + return |
-| Danh sách personas | `PersonaRepository.getPersonas()` khi vào màn hình | StateFlow | Reload sau CRUD |
+| Danh sách episodes | `EpisodeRepository.getEpisodes()` khi vào màn hình | StateFlow trong ViewModel (scoped to route) | `loadEpisodes()` khi back từ EpisodeDetail |
+| Danh sách personas | `PersonaRepository.getPersonas()` khi vào màn hình | StateFlow (scoped to Personas route) | Reload sau CRUD |
 | Feed (public episodes) | `FeedRepository.getPublicEpisodes()` khi vào tab | StateFlow | Tự load khi vào tab |
 | Profile | `ProfileRepository.getProfile()` khi vào màn hình | StateFlow | Sau khi save/upload |
 | Generated content | Không cache — tạo mới mỗi lần | Không | N/A |
+| Comments | `FeedRepository.getComments()` — enrich với email từ bảng `users` | Không | Reload sau khi thêm comment |
 
 > Chưa có offline cache (Room Database) — tất cả data được fetch mới từ Supabase mỗi lần.

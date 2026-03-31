@@ -2,7 +2,7 @@
 
 **Vai trò:** Người Viết Kỹ Thuật
 **Định dạng:** OpenAPI-style reference + Kotlin SDK examples
-**Dấu thời gian:** 2026-03-29
+**Dấu thời gian:** 2026-03-30
 
 ---
 
@@ -145,6 +145,8 @@ data class UserProfile(
 )
 ```
 
+**Lưu ý UI:** `ProfileScreen` không hiển thị `id` trong AccountInfoCard. Chỉ email, display_name, date_of_birth được hiển thị.
+
 ---
 
 ### PATCH /rest/v1/profiles?user_id=eq.{userId}
@@ -167,6 +169,8 @@ client.postgrest["profiles"]
   "date_of_birth": "1990-05-15"
 }
 ```
+
+> `date_of_birth` được chọn qua `DatePickerDialog` (Material3) trong `ProfileScreen` — không nhập tay.
 
 ---
 
@@ -226,9 +230,10 @@ data class PersonalityTraits(
 ### POST /rest/v1/personas
 **Mục đích:** Tạo nhân vật mới
 
-**Kotlin:**
+**Kotlin (insert-then-fetch pattern):**
 ```kotlin
 // PersonaRepository.createPersona()
+// 1. Insert
 client.postgrest["personas"].insert(
     mapOf(
         "user_id" to userId,
@@ -237,7 +242,14 @@ client.postgrest["personas"].insert(
         "is_default" to false
     )
 )
+// 2. Fetch lại bản ghi mới nhất
+val created = client.postgrest["personas"]
+    .select { filter { eq("user_id", userId); order("created_at", Order.DESCENDING); limit(1) } }
+    .decodeSingle<Persona>()
+return Result.success(created)
 ```
+
+> Không dùng `decodeSingle` trực tiếp sau `insert` — xem ADR-003 để biết lý do.
 
 ---
 
@@ -324,9 +336,10 @@ data class DialogueLine(
 ### POST /rest/v1/episodes
 **Mục đích:** Lưu tập mới sau khi AI tạo nội dung
 
-**Kotlin:**
+**Kotlin (insert-then-fetch pattern):**
 ```kotlin
 // EpisodeRepository.saveEpisode()
+// 1. Insert episode
 client.postgrest["episodes"].insert(
     mapOf(
         "user_id" to userId,
@@ -338,6 +351,11 @@ client.postgrest["episodes"].insert(
         "is_public" to isPublic
     )
 )
+// 2. Fetch lại để lấy id và các defaults từ server
+val saved = client.postgrest["episodes"]
+    .select { filter { eq("user_id", userId); order("created_at", Order.DESCENDING); limit(1) } }
+    .decodeSingle<Episode>()
+// 3. Tiếp tục xử lý tags với saved.id
 ```
 
 **Enums hợp lệ:**
@@ -363,6 +381,10 @@ enum class Mood(val label: String, val value: String) {
 }
 ```
 
+> Mood được chọn qua `ExposedDropdownMenuBox` (single select) trong `SaveEpisodeDialog`.
+> Tags được chọn qua danh sách checkboxes (multi-select) trong cùng dialog.
+> Lỗi save được hiển thị trực tiếp trong dialog (không navigate đi).
+
 ---
 
 ### PATCH /rest/v1/episodes?id=eq.{id}&user_id=eq.{userId}
@@ -373,10 +395,14 @@ enum class Mood(val label: String, val value: String) {
 { "is_public": true }
 ```
 
+> `EpisodeDetailScreen` cập nhật `_currentEpisode` ngay lập tức (optimistic) trước khi server xác nhận.
+
 ---
 
 ### DELETE /rest/v1/episodes?id=eq.{id}&user_id=eq.{userId}
 **Mục đích:** Xóa tập (cascade xóa likes, comments, episode_tags)
+
+> `EpisodeListScreen` hiển thị confirmation dialog trước khi thực hiện xóa.
 
 ---
 
@@ -429,14 +455,31 @@ fun toggleLike(episodeId: String): Result<Boolean> {
 }
 ```
 
+> `FeedViewModel.toggleLike()` cập nhật cả `likeCount` và `isLikedByMe` trong `_feed` state ngay lập tức (optimistic update) — xem chi tiết trong `02-kien-truc.md` ADR-006.
+
 ---
 
 ## 7. Comments API
 
 ### GET /rest/v1/comments?episode_id=eq.{episodeId}&order=created_at.asc
-**Mục đích:** Lấy danh sách bình luận, cũ nhất trước
+**Mục đích:** Lấy danh sách bình luận, cũ nhất trước; enrich author email từ bảng `users`
 
-**Kotlin model:**
+**Kotlin — FeedRepository.getComments():**
+```kotlin
+// Fetch comments, sau đó enrich email
+val comments = client.postgrest["comments"]
+    .select { filter { eq("episode_id", episodeId) }; order("created_at", Order.ASCENDING) }
+    .decodeList<Comment>()
+
+// Enrich từng comment với email của tác giả
+val enriched = comments.map { comment ->
+    val authorEmail = fetchUserEmail(comment.userId)  // query users/profiles
+    comment.copy(authorEmail = authorEmail)
+}
+return Result.success(enriched)
+```
+
+**Kotlin model (cập nhật):**
 ```kotlin
 @Serializable
 data class Comment(
@@ -444,9 +487,12 @@ data class Comment(
     @SerialName("episode_id") val episodeId: String,
     @SerialName("user_id") val userId: String,
     val content: String,
-    @SerialName("created_at") val createdAt: String
+    @SerialName("created_at") val createdAt: String,
+    val authorEmail: String? = null  // enrich thêm, không lưu trong DB
 )
 ```
+
+> `authorEmail` được hiển thị trong `CommentItem` — không có trong bảng `comments` của database, được enrich tại runtime.
 
 ### POST /rest/v1/comments
 ```json
@@ -456,6 +502,22 @@ data class Comment(
   "content": "Hay quá, rất bổ ích!"
 }
 ```
+
+**Kotlin — FeedRepository.addComment():**
+```kotlin
+// Trả về Result<Unit> — không dùng decodeSingle sau insert
+suspend fun addComment(episodeId: String, content: String): Result<Unit> {
+    val userId = client.auth.currentUserOrNull()?.id ?: return Result.failure(Exception("Chưa đăng nhập"))
+    return runCatching {
+        client.postgrest["comments"].insert(
+            mapOf("episode_id" to episodeId, "user_id" to userId, "content" to content)
+        )
+        Unit
+    }
+}
+```
+
+> `addComment()` trả về `Result<Unit>` (không `decodeSingle`) — sau khi thêm comment, caller gọi lại `getComments()` để reload list.
 
 ### DELETE /rest/v1/comments?id=eq.{id}&user_id=eq.{userId}
 
@@ -598,13 +660,21 @@ val PREDEFINED_TAGS = listOf(
 )
 ```
 
-Episode-tag relationships lưu trong bảng `episode_tags` (many-to-many):
+> Trong `SaveEpisodeDialog`, tags được chọn qua danh sách checkboxes multi-select (không phải FilterChip trong dialog).
+
+Episode-tag relationships lưu trong bảng `episode_tags` (many-to-many), sử dụng insert-then-fetch cho mỗi tag:
 ```kotlin
-// EpisodeRepository — khi save episode
+// EpisodeRepository — khi save episode (insert-then-fetch cho tag)
 tags.forEach { tagName ->
-    val tagId = getOrCreateTag(tagName)
+    // Upsert tag (tạo nếu chưa có)
+    client.postgrest["tags"].upsert(mapOf("name" to tagName))
+    // Fetch lại để lấy id
+    val tag = client.postgrest["tags"]
+        .select { filter { eq("name", tagName) } }
+        .decodeSingle<Tag>()
+    // Link episode-tag
     client.postgrest["episode_tags"].insert(
-        mapOf("episode_id" to episodeId, "tag_id" to tagId)
+        mapOf("episode_id" to episodeId, "tag_id" to tag.id)
     )
 }
 ```
